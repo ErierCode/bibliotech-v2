@@ -1,0 +1,393 @@
+openapi: 3.0.3
+info:
+  title: BiblioTech API
+  version: 1.0.0
+  description: |
+    API REST para gestión de biblioteca (libros, usuarios, préstamos, devoluciones).
+    Validación de entrada con Pydantic en el servidor FastAPI.
+    Documentación interactiva en ejecución: `/docs` y `/redoc`.
+
+    Tablero Jira (contexto de negocio): https://inventario-erick-umg.atlassian.net/jira/software/projects/BTECH/boards/1
+
+    Referencias: [OpenAPI Initiative](https://www.openapis.org/), [Swagger Editor](https://editor.swagger.io/), [FastAPI](https://fastapi.tiangolo.com/).
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local (uvicorn)
+
+tags:
+  - name: health
+  - name: books
+  - name: users
+  - name: loans
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      summary: Estado del servicio
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+                  service: { type: string, example: bibliotech-api }
+
+  /books:
+    get:
+      tags: [books]
+      summary: Listar libros
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+          description: Búsqueda por título o autor (ILIKE)
+      responses:
+        "200":
+          description: Lista de libros
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Book" }
+              example:
+                - id: 1
+                  title: Clean Code
+                  author: Robert C. Martin
+                  code: ISBN-978-0132350884
+                  status: Disponible
+    post:
+      tags: [books]
+      summary: Registrar libro
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookCreate" }
+      responses:
+        "201":
+          description: Libro creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400":
+          description: Solicitud inválida (negocio)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Mensaje descriptivo }
+        "401":
+          description: API key ausente o incorrecta (si BIBLIOTECH_API_KEY está configurada)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Código de libro duplicado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Ya existe un libro con ese código }
+        "422":
+          description: Validación Pydantic (campos obligatorios, longitudes)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationError" }
+
+  /users:
+    get:
+      tags: [users]
+      summary: Listar usuarios
+      security: []
+      responses:
+        "200":
+          description: Lista de usuarios
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+    post:
+      tags: [users]
+      summary: Crear usuario
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserCreate" }
+      responses:
+        "201":
+          description: Usuario creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401":
+          description: No autorizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Identificador duplicado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Error de validación
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationError" }
+
+  /users/{user_id}:
+    patch:
+      tags: [users]
+      summary: Actualizar usuario
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserUpdate" }
+      responses:
+        "200":
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400":
+          description: Body vacío o campos inválidos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: No autorizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Usuario no encontrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Usuario no encontrado }
+        "409":
+          description: Identificador duplicado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Error de validación
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationError" }
+
+  /loans:
+    post:
+      tags: [loans]
+      summary: Crear préstamo
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoanCreate" }
+      responses:
+        "201":
+          description: Préstamo registrado; libro pasa a Prestado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Loan" }
+        "400":
+          description: Libro no disponible u otra regla de negocio
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: El libro no está disponible }
+        "401":
+          description: No autorizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Libro o usuario no existe
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Libro no encontrado }
+        "422":
+          description: Error de validación
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationError" }
+
+  /loans/active:
+    get:
+      tags: [loans]
+      summary: Préstamos activos (reporte base)
+      security: []
+      responses:
+        "200":
+          description: Lista de préstamos activos con datos de libro y usuario
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ActiveLoan" }
+
+  /loans/{loan_id}/return:
+    post:
+      tags: [loans]
+      summary: Registrar devolución
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: loan_id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Devolución registrada; libro vuelve a Disponible
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Loan" }
+        "400":
+          description: Préstamo ya devuelto
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: El préstamo ya fue devuelto }
+        "401":
+          description: No autorizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Préstamo no encontrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Préstamo no encontrado }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Misma clave que la variable de entorno BIBLIOTECH_API_KEY.
+        Si BIBLIOTECH_API_KEY está vacía, las mutaciones no requieren autenticación (solo desarrollo).
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: El libro no está disponible
+
+    ValidationError:
+      type: object
+      required: [error, detail]
+      properties:
+        error:
+          type: string
+          example: Error de validación
+        detail:
+          type: array
+          items:
+            type: object
+          example:
+            - loc: [body, title]
+              msg: Field required
+              type: missing
+
+    Book:
+      type: object
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        author: { type: string }
+        code: { type: string }
+        status: { type: string, enum: [Disponible, Prestado] }
+
+    BookCreate:
+      type: object
+      required: [title, author, code]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 255 }
+        author: { type: string, minLength: 1, maxLength: 255 }
+        code: { type: string, minLength: 1, maxLength: 50 }
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        identifier: { type: string }
+        contact: { type: string, nullable: true }
+
+    UserCreate:
+      type: object
+      required: [name, identifier]
+      properties:
+        name: { type: string }
+        identifier: { type: string }
+        contact: { type: string, nullable: true }
+
+    UserUpdate:
+      type: object
+      description: Al menos uno de los campos debe enviarse.
+      properties:
+        name: { type: string }
+        identifier: { type: string }
+        contact: { type: string, nullable: true }
+
+    LoanCreate:
+      type: object
+      required: [user_id, book_id]
+      properties:
+        user_id: { type: integer, minimum: 1 }
+        book_id: { type: integer, minimum: 1 }
+
+    Loan:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        book_id: { type: integer }
+        loan_date: { type: string, format: date-time }
+        due_date: { type: string, format: date-time }
+        return_date: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [Activo, Devuelto] }
+
+    ActiveLoan:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        book_id: { type: integer }
+        loan_date: { type: string, format: date-time }
+        due_date: { type: string, format: date-time }
+        return_date: { type: string, format: date-time, nullable: true }
+        status: { type: string }
+        user_name: { type: string }
+        user_identifier: { type: string }
+        book_title: { type: string }
+        book_code: { type: string }
