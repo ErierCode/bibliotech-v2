@@ -3,7 +3,9 @@ from typing import Annotated
 import pg8000
 from fastapi import APIRouter, Depends
 
+from app.books_cache import invalidate_books_list_cache
 from app.deps import get_db
+from app.redis_util import get_redis_client
 from app.schemas.loans import ActiveLoanRead, LoanCreate, LoanRead
 from app.security import require_api_key
 from app.services import loans_service
@@ -30,6 +32,7 @@ def post_loan(
     body: LoanCreate,
 ) -> LoanRead:
     row = loans_service.create_loan(conn, body)
+    invalidate_books_list_cache(get_redis_client())
     return LoanRead.model_validate(row)
 
 
@@ -43,4 +46,5 @@ def post_return(
     loan_id: int,
 ) -> LoanRead:
     row = loans_service.return_loan(conn, loan_id)
+    invalidate_books_list_cache(get_redis_client())
     return LoanRead.model_validate(row)

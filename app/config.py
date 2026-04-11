@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     )
     loan_days_default: int = Field(default=14, validation_alias=AliasChoices("LOAN_DAYS_DEFAULT"))
 
+    redis_url: str | None = Field(default=None, validation_alias=AliasChoices("REDIS_URL"))
+    cache_ttl_seconds: int = Field(default=120, validation_alias=AliasChoices("CACHE_TTL_SECONDS"))
+
     def conninfo(self) -> str:
         if self.database_url:
             return self.database_url

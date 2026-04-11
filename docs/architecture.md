@@ -1,20 +1,31 @@
-# Arquitectura — BiblioTech API
+# Arquitectura — BiblioTech API (v2)
 
 ## Descripción general
 
-BiblioTech es una API REST que digitaliza el flujo principal de una biblioteca escolar: **catálogo de libros**, **usuarios**, **préstamos** y **devoluciones**. El sistema se organiza en capas: el cliente HTTP (navegador, Postman, otro backend) invoca endpoints FastAPI; los **routers** traducen HTTP a llamadas de servicio; los **servicios** aplican reglas de negocio y ejecutan SQL; **PostgreSQL** persiste el estado y aplica restricciones de integridad (claves foráneas, `UNIQUE`, índice único parcial para un solo préstamo activo por libro).
+BiblioTech es una API REST que digitaliza el flujo principal de una biblioteca escolar: **catálogo de libros**, **usuarios**, **préstamos** y **devoluciones**. El sistema se organiza en capas: el cliente HTTP invoca endpoints FastAPI; los **routers** traducen HTTP a llamadas de servicio; los **servicios** aplican reglas de negocio y ejecutan SQL; **PostgreSQL** persiste el estado; **Redis** actúa como **caché de lectura** para el listado de libros (patrón cache-aside).
+
+## Dónde entra Redis
+
+Redis se sitúa **entre** la capa HTTP y PostgreSQL **solo para** `GET /books`: acelera respuestas repetidas almacenando el resultado serializado (JSON) con TTL. No sustituye a la base de datos: ante fallo de Redis o cache miss, la consulta se resuelve en PostgreSQL.
+
+## Responsabilidad de Redis
+
+| Rol | Descripción |
+|-----|-------------|
+| **Caché de lectura** | Almacenar temporalmente listados de libros ya calculados, con expiración (TTL). |
+| **Coordinación de invalidación** | Contador `biblio:books:list_epoch` para invalidar versiones anteriores del listado tras crear libros o cambiar estado por préstamos/devoluciones. |
+| **No es fuente de verdad** | Los datos autoritativos siguen en PostgreSQL. |
 
 ## Responsabilidades por bloque
 
 | Bloque | Ubicación | Responsabilidad |
 |--------|-----------|-----------------|
-| Configuración | `app/config.py` | Variables de entorno (BD, CORS, API key, días de préstamo) con Pydantic Settings. |
-| Entrada/salida HTTP | `app/routers/` | Rutas, métodos, códigos de estado, dependencias (`get_db`, `require_api_key`). |
-| Validación | `app/schemas/` | Modelos Pydantic: cuerpos de request, modelos de respuesta, errores documentables. |
-| Reglas de negocio | `app/services/` | Transacciones lógicas (préstamo/devolución), comprobaciones de disponibilidad, manejo de duplicados. |
-| Conectividad BD | `app/deps.py`, `app/db_util.py` | Conexión PostgreSQL por request (MVP), helpers para filas como diccionario. |
-| Errores homogéneos | `app/main.py`, `app/exceptions.py` | `BiblioHTTPException` y handlers para `{ "error": "..." }` y validación 422. |
-| Contrato formal | `docs/openapi.yaml` | Especificación OpenAPI 3.0 revisable en Git y en [Swagger Editor](https://editor.swagger.io/). |
+| Configuración | `app/config.py` | Variables de entorno (BD, CORS, API key, Redis, TTL de caché). |
+| Caché listado libros | `app/books_cache.py` | Cache-aside, claves, TTL, invalidación por epoch. |
+| Cliente Redis | `app/redis_util.py` | Cliente singleton (sync) cuando `REDIS_URL` está definida. |
+| Entrada/salida HTTP | `app/routers/` | Rutas, cabecera `X-Cache` en `GET /books`. |
+| Reglas de negocio | `app/services/` | SQL y transacciones. |
+| Conectividad BD | `app/deps.py`, `app/db_util.py` | Conexión PostgreSQL por request (MVP). |
 
 ## Diagrama (Mermaid)
 
@@ -25,22 +36,28 @@ flowchart TB
   end
   subgraph api [FastAPI]
     R[Routers]
+    C[books_cache]
     S[Services]
     V[Pydantic_Schemas]
     R --> V
+    R --> C
     R --> S
+    C --> S
+  end
+  subgraph cache [Redis]
+    RD[(listado_y_epoch)]
   end
   subgraph data [PostgreSQL]
     DB[(books_users_loans)]
   end
   P -->|JSON| R
+  C -->|GET_SETEX_INCR| RD
   S -->|SQL| DB
 ```
 
-## Decisión arquitectónica justificada
+## Decisiones destacadas
 
-**Framework: FastAPI.** Se eligió FastAPI porque combina tres necesidades del curso en un solo stack: definición explícita de **request/response** con **Pydantic** (validación y tipado del cuerpo), generación automática de documentación **OpenAPI** en `/docs` y `/openapi.json`, y un modelo de dependencias claro para inyectar conexión a base de datos y políticas como la API key. Alternativas como Express son válidas, pero en Python FastAPI reduce la fricción entre “contrato documentado” y “código que lo cumple”.
-
-**Persistencia: PostgreSQL en disco (no memoria).** Los datos deben sobrevivir reinicios del servidor y soportar concurrencia razonable en un entorno institucional. PostgreSQL permite expresar invariantes críticos en el esquema (por ejemplo, que no existan dos préstamos **activos** para el mismo libro mediante un índice único parcial), lo que complementa la lógica en `loans_service` y evita depender solo de reglas en aplicación.
-
-**Cliente DB: pg8000 (implementación actual).** En entornos Windows 32-bit sin `libpq` instalado, el driver `psycopg` puede fallar al cargar. **pg8000** es un cliente PostgreSQL implementado en Python que evita esa dependencia nativa, manteniendo el mismo motor PostgreSQL y el mismo esquema SQL. La contrapartida es una conexión por request en el MVP (sin pool); para producción de alto tráfico se podría valorizar pool o un driver binario en un entorno x64 con `libpq`.
+- **FastAPI + Pydantic:** contrato explícito y documentación OpenAPI automática.
+- **PostgreSQL:** persistencia y restricciones de integridad.
+- **Redis:** opcional en desarrollo local (`REDIS_URL` vacía); obligatorio en el entorno Docker Compose descrito en el README.
+- **pg8000:** cliente PostgreSQL en Python puro, útil en entornos sin `libpq`.

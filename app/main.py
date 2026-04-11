@@ -14,6 +14,9 @@ from app.schemas.common import ErrorBody, ValidationErrorBody
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
+    from app.redis_util import close_redis_client
+
+    close_redis_client()
 
 
 app = FastAPI(
